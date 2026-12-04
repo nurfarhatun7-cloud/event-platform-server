@@ -32,23 +32,45 @@ async function run() {
 }
 run();
 
+const todayString = () => new Date().toISOString().split("T")[0];
+
 app.get("/", (req, res) => {
   res.send("Event Platform Server is running");
 });
 
+// Create an event
 app.post("/events", async (req, res) => {
-  const event = req.body;
-  event.createdAt = new Date();
+  const { title, description, eventType, thumbnail, location, eventDate, userEmail } = req.body;
+
+  if (!title || !description || !eventType || !thumbnail || !location || !eventDate || !userEmail) {
+    return res.status(400).send({ message: "All fields are required" });
+  }
+
+  if (eventDate <= todayString()) {
+    return res.status(400).send({ message: "Event date must be in the future" });
+  }
+
+  const event = {
+    title,
+    description,
+    eventType,
+    thumbnail,
+    location,
+    eventDate,
+    userEmail,
+    createdAt: new Date(),
+  };
+
   const result = await eventsCollection.insertOne(event);
   res.send(result);
 });
 
+// Upcoming events (optional ?limit=6)
 app.get("/events", async (req, res) => {
-  const today = new Date().toISOString().split("T")[0];
   const limit = parseInt(req.query.limit) || 0;
 
   const events = await eventsCollection
-    .find({ eventDate: { $gte: today } })
+    .find({ eventDate: { $gte: todayString() } })
     .sort({ eventDate: 1 })
     .limit(limit)
     .toArray();
@@ -56,6 +78,23 @@ app.get("/events", async (req, res) => {
   res.send(events);
 });
 
+// Events created by one user (Manage Events page)
+app.get("/my-events", async (req, res) => {
+  const email = req.query.email;
+
+  if (!email) {
+    return res.status(400).send({ message: "Email is required" });
+  }
+
+  const events = await eventsCollection
+    .find({ userEmail: email })
+    .sort({ eventDate: 1 })
+    .toArray();
+
+  res.send(events);
+});
+
+// One event by id
 app.get("/events/:id", async (req, res) => {
   const id = req.params.id;
 
@@ -72,13 +111,63 @@ app.get("/events/:id", async (req, res) => {
   res.send(event);
 });
 
+// Update an event (only the owner)
+app.put("/events/:id", async (req, res) => {
+  const id = req.params.id;
+  const { title, description, eventType, thumbnail, location, eventDate, userEmail } = req.body;
+
+  if (!ObjectId.isValid(id)) {
+    return res.status(400).send({ message: "Invalid event id" });
+  }
+
+  if (!title || !description || !eventType || !thumbnail || !location || !eventDate || !userEmail) {
+    return res.status(400).send({ message: "All fields are required" });
+  }
+
+  if (eventDate <= todayString()) {
+    return res.status(400).send({ message: "Event date must be in the future" });
+  }
+
+  const result = await eventsCollection.updateOne(
+    { _id: new ObjectId(id), userEmail },
+    { $set: { title, description, eventType, thumbnail, location, eventDate } }
+  );
+
+  if (result.matchedCount === 0) {
+    return res.status(403).send({ message: "You can only update your own events" });
+  }
+
+  res.send(result);
+});
+
+// Delete an event (only the owner)
+app.delete("/events/:id", async (req, res) => {
+  const id = req.params.id;
+  const email = req.query.email;
+
+  if (!ObjectId.isValid(id)) {
+    return res.status(400).send({ message: "Invalid event id" });
+  }
+
+  const result = await eventsCollection.deleteOne({
+    _id: new ObjectId(id),
+    userEmail: email,
+  });
+
+  if (result.deletedCount === 0) {
+    return res.status(403).send({ message: "You can only delete your own events" });
+  }
+
+  await joinsCollection.deleteMany({ eventId: id });
+  res.send(result);
+});
+
+// Join an event
 app.post("/joins", async (req, res) => {
   const { eventId, userEmail, userName } = req.body;
 
   if (!ObjectId.isValid(eventId) || !userEmail) {
-    return res
-      .status(400)
-      .send({ message: "Event id and user email are required" });
+    return res.status(400).send({ message: "Event id and user email are required" });
   }
 
   const event = await eventsCollection.findOne({ _id: new ObjectId(eventId) });
@@ -90,9 +179,7 @@ app.post("/joins", async (req, res) => {
   const alreadyJoined = await joinsCollection.findOne({ eventId, userEmail });
 
   if (alreadyJoined) {
-    return res
-      .status(409)
-      .send({ message: "You have already joined this event" });
+    return res.status(409).send({ message: "You have already joined this event" });
   }
 
   const joinData = {
@@ -111,6 +198,7 @@ app.post("/joins", async (req, res) => {
   res.send(result);
 });
 
+// Events joined by one user, sorted by date
 app.get("/joins", async (req, res) => {
   const email = req.query.email;
 
