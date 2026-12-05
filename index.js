@@ -214,6 +214,11 @@ app.get("/joins", async (req, res) => {
   res.send(joins);
 });
 
+// Unknown routes
+app.use((req, res) => {
+  res.status(404).send({ message: "Route not found" });
+});
+
 app.listen(port, () => {
   console.log(`Server is running on port ${port}`);
 });
