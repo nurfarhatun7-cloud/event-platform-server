@@ -176,6 +176,10 @@ app.post("/joins", async (req, res) => {
     return res.status(404).send({ message: "Event not found" });
   }
 
+  if (event.eventDate < todayString()) {
+    return res.status(400).send({ message: "This event has already passed" });
+  }
+
   const alreadyJoined = await joinsCollection.findOne({ eventId, userEmail });
 
   if (alreadyJoined) {
